@@ -15,9 +15,10 @@ type Handler func(ctx *ParseContext) *MatchResult
 
 // ParseContext contains the current state during parsing.
 type ParseContext struct {
-	Title   string
-	Result  *TorrentInfo
-	Matched map[string]*MatchInfo
+	Title    string
+	RawTitle string
+	Result   *TorrentInfo
+	Matched  map[string]*MatchInfo
 }
 
 // MatchInfo stores information about a matched pattern.
@@ -38,15 +39,19 @@ type MatchResult struct {
 type HandlerOptions struct {
 	Remove             bool
 	SkipIfAlreadyFound bool
+	SkipIfAlreadyFoundSet bool
 	SkipFromTitle      bool
 	SkipIfFirst        bool
 	Value              interface{}
 }
 
+var beforeTitleMatchRegex = regexp.MustCompile(`^\[([^\[\]]+)\]`)
+
 // DefaultHandlerOptions returns the default options for handlers.
 func DefaultHandlerOptions() HandlerOptions {
 	return HandlerOptions{
 		SkipIfAlreadyFound: true,
+		SkipIfAlreadyFoundSet: true,
 		Remove:             false,
 		SkipFromTitle:      false,
 		SkipIfFirst:        false,
@@ -79,6 +84,7 @@ func (p *Parser) Parse(title string) *TorrentInfo {
 // ParseWithOptions parses a title with custom options.
 func (p *Parser) ParseWithOptions(title string, opts ParseOptions) *TorrentInfo {
 	// Replace underscores with spaces
+	rawTitle := title
 	title = strings.ReplaceAll(title, "_", " ")
 
 	result := &TorrentInfo{
@@ -90,9 +96,10 @@ func (p *Parser) ParseWithOptions(title string, opts ParseOptions) *TorrentInfo 
 	endOfTitle := len(title)
 
 	ctx := &ParseContext{
-		Title:   title,
-		Result:  result,
-		Matched: matched,
+		Title:    title,
+		RawTitle: title,
+		Result:   result,
+		Matched:  matched,
 	}
 
 	for _, handler := range p.handlers {
@@ -130,12 +137,20 @@ func (p *Parser) ParseWithOptions(title string, opts ParseOptions) *TorrentInfo 
 		result.Languages = translateLanguages(result.Languages)
 	}
 
+	// Anime fallback for common group markers
+	if !result.Anime && isAnimeByGroup(rawTitle) {
+		result.Anime = true
+	}
+
 	return result
 }
 
 // createHandlerFromRegexp creates a handler function from a regex pattern.
 func createHandlerFromRegexp(name string, pattern *regexp.Regexp, transformer Transformer, opts HandlerOptions) Handler {
 	return func(ctx *ParseContext) *MatchResult {
+		if !opts.SkipIfAlreadyFoundSet {
+			opts.SkipIfAlreadyFound = true
+		}
 		// Check if already found and should skip
 		if opts.SkipIfAlreadyFound && hasField(ctx.Result, name) {
 			return nil
@@ -153,12 +168,22 @@ func createHandlerFromRegexp(name string, pattern *regexp.Regexp, transformer Tr
 			cleanMatch = ctx.Title[match[2]:match[3]]
 		}
 
-		// Check skipIfFirst - skip if this is the first match
-		if opts.SkipIfFirst && len(ctx.Matched) > 0 {
-			for _, info := range ctx.Matched {
-				if match[0] < info.MatchIndex {
-					return nil
+		// Check skipIfFirst - skip if this match appears before all other matches (excluding same field)
+		if opts.SkipIfFirst {
+			earliest := true
+			hasOther := false
+			for key, info := range ctx.Matched {
+				if key == name || info == nil {
+					continue
 				}
+				hasOther = true
+				if match[0] >= info.MatchIndex {
+					earliest = false
+					break
+				}
+			}
+			if hasOther && earliest {
+				return nil
 			}
 		}
 
@@ -166,6 +191,14 @@ func createHandlerFromRegexp(name string, pattern *regexp.Regexp, transformer Tr
 		transformed := transformer(cleanMatch, ctx.Result, name)
 		if transformed == nil {
 			return nil
+		}
+
+		// Determine if this match should skip from title (before-title bracket)
+		skipFromTitle := opts.SkipFromTitle
+		if beforeTitle := beforeTitleMatchRegex.FindStringSubmatch(ctx.Title); len(beforeTitle) > 1 {
+			if strings.Contains(beforeTitle[1], fullMatch) {
+				skipFromTitle = true
+			}
 		}
 
 		// Store match info
@@ -187,7 +220,7 @@ func createHandlerFromRegexp(name string, pattern *regexp.Regexp, transformer Tr
 			RawMatch:      fullMatch,
 			MatchIndex:    match[0],
 			Remove:        opts.Remove,
-			SkipFromTitle: opts.SkipFromTitle,
+			SkipFromTitle: skipFromTitle,
 		}
 	}
 }

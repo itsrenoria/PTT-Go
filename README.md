@@ -1,9 +1,9 @@
-# PTT-Go
+# ptt-go
 
 [![Go Reference](https://pkg.go.dev/badge/github.com/itsrenoria/ptt-go.svg)](https://pkg.go.dev/github.com/itsrenoria/ptt-go)
 [![Go Report Card](https://goreportcard.com/badge/github.com/itsrenoria/ptt-go)](https://goreportcard.com/report/github.com/itsrenoria/ptt-go)
 
-PTT-Go is a Go library for parsing torrent and media filenames to extract structured metadata.
+ptt-go is a Go library for parsing torrent and media filenames to extract structured metadata.
 
 > [!IMPORTANT]
 > This library is a Go port of [dreulavelle/PTT](https://github.com/dreulavelle/PTT) (Python),
